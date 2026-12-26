@@ -10,6 +10,7 @@ dependencies = [
     "beautifulsoup4>=4.12,<5",
     "filelock>=3.13,<4",
     "playwright>=1.51,<2",
+    "pypdf>=5,<8",
     "tomli>=2 ; python_full_version < '3.11'",
 ]
 

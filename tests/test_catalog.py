@@ -23,6 +23,27 @@ def grid(counter, rows, action=""):
 
 
 class CatalogTests(unittest.TestCase):
+    def test_duplicate_then_denied_detail_reopens_catalog(self):
+        from cuhksz_sis_scraper.catalog import _read_course_entries
+        page = self.browser.new_page()
+        self.addCleanup(page.close)
+        click = """onclick="fetch(location.href,{method:'POST'}).then(r=>r.text())
+                    .then(s=>document.body.innerHTML=s);return false" """
+        listing = ('<h1>浏览课程目录</h1><span id="DERIVED_SSS_BCC_GROUP_BOX_1$span$0">CSC - CS</span>'
+                   '<table>' + ''.join(f'<tr id="trCOURSE_LIST$0_row{i}"><td>'
+                   f'<span id="CRSE_NBR$span${i}">{n}</span><a id="CRSE_TITLE${i}" {click}>课</a>'
+                   '</td></tr>' for i, n in enumerate([5003, 5003, 5010, 5031])) + '</table>')
+        pages = iter([listing, '<div id="alertmsg">无权访问此组件 (40,20)</div>', listing,
+                      '<span id="DERIVED_CRSECAT_DESCR200">CSC 5031 - OS</span>'
+                      f'<a id="DERIVED_SAA_CRS_RETURN_PB" {click}>返回</a>', listing])
+        page.route(_DIRECTORY, lambda route: route.fulfill(content_type="text/html; charset=utf-8",
+                                                            body=next(pages)))
+        warnings = []
+        batch = [dict(course=dict(course_code=f"CSC {n}")) for n in [5003, 5010, 5031]]
+        _read_course_entries(page, "CSC", batch, warnings.append)
+        self.assertEqual(len(warnings), 2)
+        self.assertEqual(batch[-1]["course"]["enrollment_requirements"]["parse_status"], "empty")
+
     @classmethod
     def setUpClass(cls):
         cls.pw = sync_playwright().start()

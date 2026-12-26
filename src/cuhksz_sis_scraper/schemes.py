@@ -184,8 +184,14 @@ def _pdf_plan(data: bytes, source: str, edition: str, major: str | None,
     try:
         text = subprocess.run(["pdftotext", "-layout", "-enc", "UTF-8", "-", "-"],
                               input=data, capture_output=True, check=True, timeout=45).stdout.decode()
-    except FileNotFoundError as exc:
-        raise ScheduleError("读取 PDF 需要 Poppler 的 pdftotext。") from exc
+    except FileNotFoundError:
+        from io import BytesIO
+        from pypdf import PdfReader
+        try:
+            reader = PdfReader(BytesIO(data))
+            text = "\f".join(page.extract_text() for page in reader.pages)
+        except Exception as exc:
+            raise ScheduleError(f"PDF 文本提取失败：{source}") from exc
     except (subprocess.SubprocessError, UnicodeError) as exc:
         raise ScheduleError(f"PDF 文本提取失败：{source}") from exc
     english = re.split(r"\(Study Scheme\s*[-–—]\s*Chinese\)|Recommended Course Pattern",

@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import sys
 import unittest
 from unittest.mock import Mock, patch
 
@@ -30,6 +31,30 @@ def response(html):
 
 
 class ComponentTests(unittest.TestCase):
+    def test_duplicate_and_denied_details_preserve_other_records(self):
+        def row(i, n):
+            return (f'<tr id="trCOURSE_LIST$0_row{i}"><td id="CRSE_NBR$span${i}">{n}</td>'
+                    f'<td><a id="CRSE_TITLE${i}">Course</a></td></tr>')
+        listing = form('<span id="DERIVED_SSS_BCC_GROUP_BOX_1$span$0">CSC - CS</span>' +
+                       row(0, 5003) + row(1, 5003) + row(2, 5010) + row(3, 5031))
+        request = Mock()
+        request.get.side_effect = [response(listing), response(listing)]
+        request.post.side_effect = [
+            response('<PAGE><GENMSG><![CDATA[<div id="alertmsg">You are not authorized to access '
+                     'this component. (40,20)</div>]]></GENMSG></PAGE>'),
+            response(form('<span id="DERIVED_CRSECAT_DESCR200">CSC 5031 - OS</span>'
+                          '<a id="DERIVED_SAA_CRS_RETURN_PB"></a>')),
+            response(listing)]
+        component = Component(request)
+        warnings = []
+        def reopen():
+            return component.open(SCHEDULE_URL)
+        records, _ = read_directory(reopen(), component.act, {"CSC": ["5003", "5010", "5031"]},
+                                    None, allow_missing=True, reopen=reopen, warn=warnings.append)
+        self.assertEqual([r["course_code"] for r in records], ["CSC 5031"])
+        self.assertEqual([w.split()[1] for w in warnings], ["5003", "5010"])
+        self.assertEqual(request.get.call_count, 2)
+
     def test_partial_then_full_replacement_and_updated_hidden_fields(self):
         request = Mock()
         page = response(form('<div id="field"><a id="next$0">继续</a></div>'))
@@ -147,6 +172,18 @@ class PageShapeTests(unittest.TestCase):
 
 
 class SessionTests(unittest.TestCase):
+    def test_current_sso_bootstrap_and_rejected_callbacks(self):
+        target = 'https://sts.cuhk.edu.cn/adfs/oauth2/authorize?redirect_uri='
+        for callback, calls in [(http_session._CALLBACK, 2), ('https://example.com/', 1)]:
+            html = f'<script>const url = "{target}{callback}"; location.replace(url);</script>'
+            with patch.object(http_session, "_exchange", side_effect=[
+                    (200, '', html), (200, '', 'manual challenge')]) as exchange:
+                with self.assertRaises(ScheduleError):
+                    http_session.password_login(Mock(), Profile("user", "test"))
+                self.assertEqual(exchange.call_count, calls)
+                if calls == 2:
+                    self.assertEqual(exchange.call_args.args[1], target + callback)
+
     def test_manual_handoff_rechecks_protected_page_and_closes_context(self):
         with TemporaryDirectory() as tmp:
             browser = Browser(Path(tmp), None, False, 100)
@@ -167,7 +204,10 @@ class SessionTests(unittest.TestCase):
                     session.return_value.__exit__.assert_called_once()
                     self.assertIs(component.request, verified)
                     verified.get.assert_called_once_with(SCHEDULE_URL, max_redirects=0)
-            self.assertEqual(next(Path(tmp).rglob("session.json")).stat().st_mode & 0o777, 0o600)
+            session_file = next(Path(tmp).rglob("session.json"))
+            self.assertTrue(session_file.is_file())
+            if sys.platform != "win32":
+                self.assertEqual(session_file.stat().st_mode & 0o777, 0o600)
             trial.dispose.assert_called_once()
             verified.dispose.assert_called_once()
 

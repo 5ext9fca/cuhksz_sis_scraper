@@ -10,7 +10,7 @@ from filelock import FileLock, Timeout as LockTimeout
 from playwright.sync_api import Error as PlaywrightError, Frame, Locator, Page, sync_playwright
 
 from .models import Course, Meeting, Section, TutorialSelection, SCHEMA_VERSION, validate_catalog
-from .directory import unit_fields
+from .directory import detail_denied, unit_fields
 from .requirements import parse_requirements
 from .tabs import close_page, export_session, launch_context, query_popups
 from .config import Browser, Profile
@@ -205,8 +205,14 @@ def _link_tutorials(frame: Frame, group: str, sections: list[dict]) -> None:
             grid.wait_for()
 
 
-def _read_course_entries(page: Page, subject: str, courses: list[dict]) -> None:
+def _read_course_entries(page: Page, subject: str, courses: list[dict], notify=None) -> None:
     """Attach the verbatim enrollment requisite from the curriculum directory."""
+    remaining = courses
+    while remaining:
+        remaining = _read_entries_until_denied(page, subject, remaining, notify)
+
+
+def _read_entries_until_denied(page, subject, courses, notify):
     page.goto(_DIRECTORY, wait_until="domcontentloaded")
     frame = page.main_frame
     try:
@@ -217,10 +223,12 @@ def _read_course_entries(page: Page, subject: str, courses: list[dict]) -> None:
         if not subject_label.count() and letter.is_visible():
             _update(frame, letter.click, _DIRECTORY_PATH)
         if not subject_label.count():
-            return
+            if notify:
+                notify(f"{subject} 目录学科缺失，学分和注册要求待核实。")
+            return []
         group = (subject_label.get_attribute("id") or "").rsplit("$", 1)[-1]
         rows = frame.locator(f'tr[id^="trCOURSE_LIST${group}_row"]')
-        for offering in courses:
+        for index, offering in enumerate(courses):
             course = offering["course"]
             if not rows.first.is_visible():
                 expand = frame.locator(f'[id="DERIVED_SSS_BCC_SSR_EXPAND_COLLAPS${group}"]')
@@ -229,10 +237,22 @@ def _read_course_entries(page: Page, subject: str, courses: list[dict]) -> None:
             number_cell = frame.locator('[id^="CRSE_NBR$span$"]').filter(
                 has_text=re.compile(r"^\s*" + re.escape(number) + r"\s*$"))
             link = rows.filter(has=number_cell).locator('a[id^="CRSE_TITLE$"]')
-            if not link.count():
+            if link.count() != 1:
+                if notify:
+                    notify(f"{course['course_code']} 目录记录缺失或不唯一，学分和注册要求待核实。")
                 continue
             _update(frame, link.click, _DIRECTORY_PATH)
-            heading = frame.locator("#DERIVED_CRSECAT_DESCR200").inner_text().partition(" - ")[0]
+            alert = frame.locator("#alertmsg:visible")
+            title = frame.locator("#DERIVED_CRSECAT_DESCR200")
+            title.or_(alert).first.wait_for()
+            if alert.count():
+                if not detail_denied(alert.inner_text()):
+                    raise ScheduleError(f"{course['course_code']} 目录详情出现未知提示。")
+                if notify:
+                    notify(f"{course['course_code']} 无权查看目录详情，学分和注册要求待核实。")
+                # Reopen the directory before reading another course.
+                return courses[index + 1:]
+            heading = title.inner_text().partition(" - ")[0]
             if heading.split() != course["course_code"].split():
                 raise ScheduleError(f"课程目录详情与 {course['course_code']} 不符：{heading}")
             unit = frame.locator('[id^="DERIVED_CRSECAT_UNITS_RANGE$"]')
@@ -242,6 +262,7 @@ def _read_course_entries(page: Page, subject: str, courses: list[dict]) -> None:
             course["enrollment_requirements"] = asdict(parse_requirements("\n".join(parts)))
             _update(frame, frame.locator("#DERIVED_SAA_CRS_RETURN_PB").click, _DIRECTORY_PATH)
             subject_label.wait_for()
+        return []
     except (PlaywrightError, ScheduleError) as exc:
         if _login_screen(page):
             raise LoginRequired("课程目录会话已失效，请重新登录。") from exc
@@ -346,7 +367,7 @@ def _fetch_catalog(page: Page, term: str, subjects: Sequence[str] | None,
                 _select(frame, term_select, term)
                 batch = _search(frame, term_label, subject, plan, course)
                 if batch:
-                    _read_course_entries(page, subject, batch)
+                    _read_course_entries(page, subject, batch, on_status)
                     # SIS invalidates the previous component on navigation. Obtain a
                     # fresh search form even when the caller supplied a portal iframe.
                     page.goto(_SEARCH, wait_until="domcontentloaded")

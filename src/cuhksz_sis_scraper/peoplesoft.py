@@ -7,6 +7,7 @@ from bs4 import BeautifulSoup
 from playwright.sync_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeout
 
 from .login import LoginRequired, ScheduleError
+from .directory import DetailDenied, detail_denied
 
 
 def form_values(form):
@@ -140,6 +141,9 @@ class Component:
             root = ET.fromstring(body)
         except ET.ParseError as exc:
             raise ScheduleError("SIS 返回的组件 XML 无效。") from exc
+        if key.startswith("CRSE_TITLE$") and any(
+                detail_denied(document(msg.text or "").get_text(" ", strip=True)) for msg in root.findall("GENMSG")):
+            raise DetailDenied()
         state = re.search(r"ICStateNum\.value\s*=\s*(\d+)", root.findtext("GENSCRIPT[@id='onloadScript']", ""))
         if not state:
             if any(login_page(document(f.text or "")) for f in root.findall("FIELD")):

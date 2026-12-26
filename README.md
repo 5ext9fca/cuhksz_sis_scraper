@@ -23,7 +23,7 @@ stream = "Computer Engineering"
 ```
 
 - **登录**　同时填写账号和密码后，首次导出通过学校 ADFS 登录，后续优先复用 HTTP 会话。两项都留空或遇到人工验证时，在打开的学校页面完成认证。程序随后关闭本次创建的标签页，通过 HTTP 继续导出。凭据以明文保存在本机，`profile.toml` 已加入 Git 忽略列表。
-- **专业**：填好 `major` 后，目录查询默认按该专业的修读计划筛选。运行 `uv run sis-catalog --list-majors` 可查看支持的理工学院专业名。专业官网查询使用系统 `curl`，读取计划 PDF 需要 Poppler 的 `pdftotext`（macOS 可用 `brew install poppler` 安装）。
+- **专业**：填好 `major` 后，目录查询默认按该专业的修读计划筛选。运行 `uv run sis-catalog --list-majors` 可查看支持的理工学院专业名。专业官网查询使用系统 `curl`。读取计划 PDF 优先使用 Poppler 的 `pdftotext`，未安装时自动使用随项目安装的 pypdf。
 - **入学年份和方向**：`cohort` 决定使用哪一届的修读计划，省略时使用官网最新版本。`stream` 填计划中的英文方向名，省略时合并各方向。只导出个人课表时，可省略这三项专业设置。
 
 保存后，在同一目录运行所需命令：
@@ -77,6 +77,8 @@ HTTP 会话保存在 `profile_dir/http/` 下，按个人配置文件路径和账
 更多选项见 `uv run sis-export --help` 和 `uv run sis-catalog --help`。
 
 ## 注册资格、班额和学期信息
+
+开课搜索与课程详情的可见范围可能不同。如果目录缺少对应记录、同号记录不唯一，或 SIS 明确拒绝访问单门课的详情，导出会提示并保留该课的班次，学分字段为 null，注册要求的 `parse_status` 为 `unavailable`。请单独核实这些课程。实际详情课号不符、分页不完整等错误仍会中止导出，保留已有文件。
 
 目录与个人课表使用 JSON v3。更新后请重新导出，已有目录断点请使用 `--restart` 重建。只接受 v2 的规划器需要同步升级后才能导入。
 

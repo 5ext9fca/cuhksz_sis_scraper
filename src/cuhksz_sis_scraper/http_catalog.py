@@ -187,7 +187,8 @@ def read_catalog(component, guest, term, subjects, notify, plan, progress, cours
             form = directory.open(_DIRECTORY)
             numbers = [item["course"]["course_code"].split()[1] for item in batch]
             records, _ = read_directory(form, directory.act,
-                                        {subject: numbers}, None, allow_missing=True)
+                                         {subject: numbers}, None, allow_missing=True,
+                                         reopen=lambda: directory.open(_DIRECTORY), warn=notify)
             by_code = {r["course_code"]: r for r in records}
             for offering in batch:
                 record = offering["course"]

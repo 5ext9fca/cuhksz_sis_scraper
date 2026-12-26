@@ -11,6 +11,18 @@ from cuhksz_sis_scraper.schemes import _attachment, _pdf_plan
 
 
 class SchemeTests(TestCase):
+    def test_python_pdf_fallback_preserves_page_numbers(self):
+        with patch("cuhksz_sis_scraper.schemes.subprocess.run", side_effect=FileNotFoundError), \
+             patch("pypdf.PdfReader") as reader:
+            from unittest.mock import Mock
+            pages = [Mock(), Mock()]
+            reader.return_value.pages = pages
+            pages[0].extract_text.return_value = "Major Programme Requirement\nComputer Engineering Stream\n"
+            pages[1].extract_text.return_value = "2. Required Courses:\nCSC3002, 3100"
+            plan = _pdf_plan(b"%PDF-test", "test.pdf", "", None, "Computer Engineering")
+            self.assertEqual(plan.codes, {"CSC3002", "CSC3100"})
+            self.assertEqual(plan.evidence["CSC3100"][0]["page"], 2)
+
     def test_stream_abbreviations_and_permitted_alternatives(self):
         text = """Programme Title
 Electrical and Computer Engineering

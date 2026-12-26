@@ -53,10 +53,11 @@ def finish_login(request, code):
 
 def password_login(request, profile):
     status, _, html = _exchange(request, _ORIGIN + "/sso/login.html")
-    redirect = re.search(r'location\.href\s*=\s*"([^"]+)"', html)
-    if status != 200 or not redirect:
+    urls = {match[2] for match in re.finditer(
+        r"""(?:\blocation\.href|\bconst\s+url)\s*=\s*(["'])(https://[^"']+)\1""", html)}
+    if status != 200 or len(urls) != 1:
         raise ScheduleError("学校认证入口已变化。")
-    url = redirect[1]
+    url = urls.pop()
     if not _school_login(url) or parse_qs(urlsplit(url).query).get("redirect_uri") != [_CALLBACK]:
         raise ScheduleError("学校认证入口地址不符。")
     fields = None
